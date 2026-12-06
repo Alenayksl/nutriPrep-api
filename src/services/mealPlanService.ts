@@ -3,6 +3,7 @@ import { AppError } from "../errors/AppError";
 import { DAYS_OF_WEEK, DayOfWeek, MEAL_TYPES, MealPlanFilters, MealPlanInput, MacroStatistics, MealType } from "../models/mealPlan";
 import { Actor, assertCanAccessOwnedBy, isAdmin } from "../middleware/authorization";
 import { prisma } from "../utils/prisma";
+import { withPublicRecipeImage } from "../utils/recipeImages";
 
 const parseId = (id: string, resource: string): number => {
   const parsedId = Number(id);
@@ -85,7 +86,7 @@ const toPublicPlan = (
   owner: { id: owner.id, username: owner.name },
   sharedAt: owner.mealPlanSharedAt,
   mealCount: slots.length,
-  days: buildWeek(slots),
+  days: buildWeek(slots.map(withPublicRecipeImage)),
   weekTotals: toMacroStatistics(slots),
 });
 
@@ -129,7 +130,7 @@ export class MealPlanService {
     const skip = (filters.page - 1) * filters.limit;
 
     return {
-      data: plans.slice(skip, skip + filters.limit),
+      data: plans.slice(skip, skip + filters.limit).map(withPublicRecipeImage),
       meta: {
         page: filters.page,
         limit: filters.limit,
@@ -147,7 +148,7 @@ export class MealPlanService {
 
     if (!mealPlan) throw new AppError(404, "Meal plan not found.");
     assertCanAccessOwnedBy(actor, mealPlan.userId, OWN_PLANS_ONLY);
-    return mealPlan;
+    return withPublicRecipeImage(mealPlan);
   }
 
   private async getOwnedMealPlan(mealPlanId: number, actor: Actor) {
@@ -166,7 +167,7 @@ export class MealPlanService {
     plans.sort(compareSlots);
 
     return {
-      plans,
+      plans: plans.map(withPublicRecipeImage),
       totalMacroStatistics: toMacroStatistics(plans),
     };
   }
@@ -240,7 +241,7 @@ export class MealPlanService {
     const userId = resolveUserId(input, actor);
     await assertReferencesExist(userId, input.recipeId);
     try {
-      return await prisma.mealPlan.create({
+      return withPublicRecipeImage(await prisma.mealPlan.create({
         data: {
           user: { connect: { id: userId } },
           recipe: { connect: { id: input.recipeId } },
@@ -248,7 +249,7 @@ export class MealPlanService {
           mealType: input.mealType.trim(),
         },
         include: mealPlanInclude,
-      });
+      }));
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
         throw new AppError(400, "The selected user or recipe does not exist.");
@@ -262,7 +263,7 @@ export class MealPlanService {
     const userId = resolveUserId(input, actor, existing.userId);
     await assertReferencesExist(userId, input.recipeId);
     try {
-      return await prisma.mealPlan.update({
+      return withPublicRecipeImage(await prisma.mealPlan.update({
         where: { id: existing.id },
         data: {
           user: { connect: { id: userId } },
@@ -271,7 +272,7 @@ export class MealPlanService {
           mealType: input.mealType.trim(),
         },
         include: mealPlanInclude,
-      });
+      }));
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
         throw new AppError(404, "Meal plan not found.");

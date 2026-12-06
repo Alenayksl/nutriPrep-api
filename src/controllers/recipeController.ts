@@ -136,6 +136,17 @@ export const updateRecipe = async (req: Request<{ id: string }, unknown, RecipeI
     res.status(200).json({ success: true, data: recipe });
 };
 
+export const uploadRecipeImage = async (req: Request<{ id: string }>, res: Response) => {
+    if (!req.file) throw new AppError(400, 'An image file is required in the "image" field.');
+    const recipe = await recipeService.setRecipeImage(req.params.id, req.file.buffer, requireActor(req.user));
+    res.status(200).json({ success: true, data: recipe });
+};
+
+export const deleteRecipeImage = async (req: Request<{ id: string }>, res: Response) => {
+    const recipe = await recipeService.removeRecipeImage(req.params.id, requireActor(req.user));
+    res.status(200).json({ success: true, data: recipe });
+};
+
 export const deleteRecipe = async (req: Request<{ id: string }>, res: Response) => {
     await recipeService.deleteRecipe(req.params.id, requireActor(req.user));
     res.status(204).send();

@@ -38,6 +38,7 @@ model Recipe {
   protein      Float?
   carbs        Float?
   fat          Float?
+  imageUrl     String?
   isPublic     Boolean    @default(true)
   isSystem     Boolean    @default(false)
   categoryId   Int

@@ -3,6 +3,7 @@ import { AppError } from "../errors/AppError";
 import { Actor, assertCanAccessOwnedBy, canAccessOwnedBy, isAdmin } from "../middleware/authorization";
 import { RecipeFilters, RecipeInput } from "../models/recipe";
 import { prisma } from "../utils/prisma";
+import { deleteRecipeImage, saveRecipeImage, toPublicImageUrl } from "../utils/recipeImages";
 
 const parseId = (id: string): number => {
   const parsedId = Number(id);
@@ -24,9 +25,19 @@ type RecipeWithRelations = Prisma.RecipeGetPayload<{ include: typeof recipeInclu
 
 const toRecipeResponse = ({ _count, author, ...recipe }: RecipeWithRelations) => ({
   ...recipe,
+  imageUrl: toPublicImageUrl(recipe.imageUrl),
   author: { id: author.id, username: author.name },
   savedCount: _count.mealPlans,
 });
+
+// Seed images are named after their content, so two recipes can share a file: keep it while any recipe uses it.
+export const deleteImageIfUnused = async (imageUrl: string | null): Promise<void> => {
+  if (!imageUrl) return;
+  const stillUsed = await prisma.recipe.count({ where: { imageUrl } });
+  if (stillUsed === 0) await deleteRecipeImage(imageUrl);
+};
+
+const IMAGE_CHANGED = "The recipe changed while its image was being updated. Try again.";
 
 const buildWhere = (filters: RecipeFilters): Prisma.RecipeWhereInput => ({
   ...(filters.categoryId !== undefined && { categoryId: filters.categoryId }),
@@ -143,7 +154,7 @@ export class RecipeService {
   private async getOwnedRecipe(recipeId: number, actor: Actor) {
     const recipe = await prisma.recipe.findUnique({
       where: { id: recipeId },
-      select: { id: true, authorId: true, isPublic: true, isSystem: true },
+      select: { id: true, authorId: true, isPublic: true, isSystem: true, imageUrl: true },
     });
     if (!recipe || !isRecipeVisibleTo(recipe, actor)) throw new AppError(404, "Recipe not found.");
     assertCanAccessOwnedBy(actor, recipe.authorId, "You can only modify recipes you authored.");
@@ -203,6 +214,42 @@ export class RecipeService {
     return toRecipeResponse(recipe);
   }
 
+  // Points the recipe at newImageUrl only if its image is still the one read before, so two requests
+  // at once cannot both replace the same old image and leave one new file unused. Returns the old image.
+  private async swapImage(recipeId: number, expectedImageUrl: string | null, newImageUrl: string | null) {
+    const { count } = await prisma.recipe.updateMany({
+      where: { id: recipeId, imageUrl: expectedImageUrl },
+      data: { imageUrl: newImageUrl },
+    });
+    if (count === 0) {
+      const stillExists = await prisma.recipe.count({ where: { id: recipeId } });
+      throw stillExists ? new AppError(409, IMAGE_CHANGED) : new AppError(404, "Recipe not found.");
+    }
+  }
+
+  // Stores a new image for the recipe and removes the one it replaces.
+  async setRecipeImage(id: string, image: Buffer, actor: Actor) {
+    const existing = await this.getOwnedRecipe(parseId(id), actor);
+    const imageUrl = await saveRecipeImage(image);
+    try {
+      await this.swapImage(existing.id, existing.imageUrl, imageUrl);
+    } catch (error) {
+      await deleteRecipeImage(imageUrl);
+      throw error;
+    }
+    await deleteImageIfUnused(existing.imageUrl);
+    return this.getRecipe(id, actor);
+  }
+
+  async removeRecipeImage(id: string, actor: Actor) {
+    const existing = await this.getOwnedRecipe(parseId(id), actor);
+    if (existing.imageUrl) {
+      await this.swapImage(existing.id, existing.imageUrl, null);
+      await deleteImageIfUnused(existing.imageUrl);
+    }
+    return this.getRecipe(id, actor);
+  }
+
   async deleteRecipe(id: string, actor: Actor): Promise<void> {
     const existing = await this.getOwnedRecipe(parseId(id), actor);
     try {
@@ -213,6 +260,7 @@ export class RecipeService {
       }
       throw error;
     }
+    await deleteImageIfUnused(existing.imageUrl);
   }
 }
 

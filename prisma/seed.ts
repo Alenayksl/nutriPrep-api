@@ -1,7 +1,10 @@
 import bcrypt from "bcrypt";
 import dotenv from "dotenv";
 import { PrismaClient, Role } from "@prisma/client";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { ALL_SCOPES, GRANT_TYPES, SCOPES } from "../src/models/oauth";
+import { deleteRecipeImage, saveRecipeImageByContent } from "../src/utils/recipeImages";
 
 dotenv.config();
 
@@ -243,6 +246,27 @@ const CATALOG: { name: string; description: string; recipes: SeedRecipe[] }[] = 
   },
 ];
 
+// Photos for system recipes live in prisma/seed-images, named after the recipe title,
+// e.g. "Chicken Quinoa Bowl" -> chicken-quinoa-bowl.jpg (.jpg, .jpeg, .png or .webp).
+const SEED_IMAGE_DIR = path.join(__dirname, "seed-images");
+const SEED_IMAGE_EXTENSIONS = ["jpg", "jpeg", "png", "webp"];
+
+const toImageSlug = (title: string): string =>
+  title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+const seedImageUrl = async (title: string): Promise<string | undefined> => {
+  for (const extension of SEED_IMAGE_EXTENSIONS) {
+    const file = path.join(SEED_IMAGE_DIR, `${toImageSlug(title)}.${extension}`);
+    try {
+      return await saveRecipeImageByContent(await readFile(file));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw new Error(`Seed image ${file} could not be used: ${(error as Error).message}`);
+    }
+  }
+  return undefined;
+};
+
 // Idempotent: categories are matched by name, system recipes by title within their category.
 const seedCatalog = async (adminId: number) => {
   for (const entry of CATALOG) {
@@ -252,16 +276,26 @@ const seedCatalog = async (adminId: number) => {
       create: { name: entry.name, description: entry.description },
     });
 
+    let withImage = 0;
     for (const recipe of entry.recipes) {
-      const data = { ...recipe, isSystem: true, isPublic: true, categoryId: category.id, authorId: adminId };
       const existing = await prisma.recipe.findFirst({
         where: { title: recipe.title, categoryId: category.id, isSystem: true },
-        select: { id: true },
+        select: { id: true, imageUrl: true },
       });
+      // Without a seed image the recipe keeps whatever photo it has, such as one an admin uploaded.
+      const imageUrl = (await seedImageUrl(recipe.title)) ?? existing?.imageUrl ?? null;
+      if (imageUrl) withImage += 1;
+
+      const data = { ...recipe, imageUrl, isSystem: true, isPublic: true, categoryId: category.id, authorId: adminId };
       if (existing) await prisma.recipe.update({ where: { id: existing.id }, data });
       else await prisma.recipe.create({ data });
+
+      if (existing?.imageUrl && existing.imageUrl !== imageUrl) {
+        const stillUsed = await prisma.recipe.count({ where: { imageUrl: existing.imageUrl } });
+        if (stillUsed === 0) await deleteRecipeImage(existing.imageUrl);
+      }
     }
-    console.log(`Category ready: ${entry.name} (${entry.recipes.length} recipes)`);
+    console.log(`Category ready: ${entry.name} (${entry.recipes.length} recipes, ${withImage} with a photo)`);
   }
 };
 

@@ -262,7 +262,17 @@ All routes are prefixed with `/api`. "Public" routes work without a token. If a 
 | `POST`   | `/recipes`                | `recipes:write`                 | Create a recipe (author is the caller)       |
 | `PUT`    | `/recipes/:id`            | `recipes:write`, author or admin | Update a recipe                             |
 | `PUT`    | `/recipes/:id/visibility` | `recipes:write`, author or admin | Make a recipe public or private             |
+| `PUT`    | `/recipes/:id/image`      | `recipes:write`, author or admin | Upload or replace the recipe photo          |
+| `DELETE` | `/recipes/:id/image`      | `recipes:write`, author or admin | Remove the recipe photo                     |
 | `DELETE` | `/recipes/:id`            | `recipes:write`, author or admin | Delete a recipe                             |
+
+Recipe photos are sent as `multipart/form-data` with one file in the `image` field: JPEG, PNG or WebP, at most 5 MB. The response's `imageUrl` is a full URL served by the API itself, for example `http://localhost:5000/uploads/recipes/<uuid>.png`. Its address comes from `PUBLIC_API_URL`; set it to the API's public address when deploying. Create the recipe first, then upload its photo:
+
+```bash
+curl -X PUT http://localhost:5000/api/recipes/12/image \
+  -H "Authorization: Bearer <access token>" \
+  -F "image=@salad.jpg"
+```
 
 Example body for `POST /recipes`:
 
