@@ -89,6 +89,16 @@ Authorization has three layers:
 - A user's whole weekly plan is shared or hidden with `PUT /users/:id/mealplans/visibility`, which sets or clears `User.mealPlanSharedAt`. Shared plans only show slots whose recipe is public, and owners appear as `{ id, username }` without email.
 - Popularity is the number of `MealPlan` rows that use a recipe. It is returned as `savedCount` and used by `sort=popular` and `GET /recipes/popular`, so no extra table is needed. Saves are counted anonymously.
 
+## Recipe photos
+
+- `PUT /recipes/:id/image` takes `multipart/form-data` with one `image` file (5 MB at most), parsed into memory by `multer` in `middleware/upload.ts`.
+- `utils/recipeImages.ts` checks the file's own bytes (JPEG, PNG or WebP), so the client's Content-Type and file name are never trusted, and writes it under `UPLOADS_DIR/recipes/` (default `uploads/`) with a random UUID name. `Recipe.imageUrl` stores the path (`/uploads/recipes/<file>`). Responses turn it into a full URL with `toPublicImageUrl` (in `toRecipeResponse`, and `withPublicRecipeImage` for meal plans and the dashboard), using `PUBLIC_API_URL` (default `http://localhost:<PORT>`), so the web app can load it from its own origin. Code that compares or deletes images keeps working with the stored path.
+- Changing or removing an image only applies if the recipe still has the image read at the start of the request; otherwise it answers `409` and removes the file it just saved, so requests at the same time leave no unused files.
+- A file is deleted only when no recipe uses it any more, because seed images are named after their content and can be shared.
+- `server.ts` serves `UPLOADS_DIR` at `/uploads` with `nosniff`. Photo URLs are unguessable but not access-checked, so a private recipe's photo can be seen by anyone who has its URL.
+- Replacing or removing a photo, deleting a recipe and deleting a user (whose recipes go by cascade) remove the old files. `PUT /recipes/:id` leaves the photo as it is.
+- System recipe photos come from `prisma/seed-images/<title-slug>.<ext>`. The seed stores them under a name made from a hash of their content, so running it again does not make copies. A system recipe without a seed image keeps its current photo, and an admin can still set one with `PUT /recipes/:id/image`.
+
 ## Filtering and pagination
 
 Controllers turn query strings into typed filter objects (`RecipeFilters`, `MealPlanFilters`) and reject invalid values with `400`.

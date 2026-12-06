@@ -7,6 +7,7 @@ export interface RecipeInput {
   protein?: number;
   carbs?: number;
   fat?: number;
+  // imageUrl is not accepted here: images are set with PUT /recipes/:id/image.
   isPublic?: boolean;
   isSystem?: boolean;
   categoryId: number;

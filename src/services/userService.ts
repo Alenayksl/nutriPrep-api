@@ -4,6 +4,7 @@ import { AppError } from "../errors/AppError";
 import { PublicUser, UserRegistrationInput, UserUpdateInput } from "../models/user";
 import { mealPlanService } from "./mealPlanService";
 import { prisma } from "../utils/prisma";
+import { deleteImageIfUnused } from "./recipeService";
 
 const SALT_ROUNDS = 12;
 
@@ -94,15 +95,26 @@ export class UserService {
     }
   }
 
+  // The user's recipes are removed by the database cascade; their photo files are removed here afterwards.
   async deleteUser(id: string): Promise<void> {
+    const userId = parseUserId(id);
+    let imageUrls: string[];
     try {
-      await prisma.user.delete({ where: { id: parseUserId(id) } });
+      imageUrls = await prisma.$transaction(async (tx) => {
+        const recipes = await tx.recipe.findMany({
+          where: { authorId: userId, imageUrl: { not: null } },
+          select: { imageUrl: true },
+        });
+        await tx.user.delete({ where: { id: userId } });
+        return recipes.flatMap((recipe) => (recipe.imageUrl ? [recipe.imageUrl] : []));
+      });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
         throw new AppError(404, "User not found.");
       }
       throw error;
     }
+    for (const imageUrl of new Set(imageUrls)) await deleteImageIfUnused(imageUrl);
   }
 
   async getUserDashboard(id: string) {

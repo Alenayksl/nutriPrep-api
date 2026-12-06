@@ -8,6 +8,7 @@ import oauthRoutes from "./routes/oauthRoutes";
 import recipeRoutes from "./routes/recipeRoutes";
 import userRoutes from "./routes/userRoutes";
 import { errorHandler } from "./middleware/errorHandler";
+import { getUploadsRoot, UPLOADS_URL_PREFIX } from "./utils/recipeImages";
 
 dotenv.config();
 
@@ -29,6 +30,20 @@ export const createServer = () => {
   );
   app.use(express.json());
   app.use(express.urlencoded({ extended: false }));
+
+  // Uploaded recipe images. Names are random UUIDs; nosniff stops browsers from guessing another type.
+  app.use(
+    UPLOADS_URL_PREFIX,
+    express.static(getUploadsRoot(), {
+      index: false,
+      dotfiles: "deny",
+      fallthrough: true,
+      setHeaders: (res) => {
+        res.set("X-Content-Type-Options", "nosniff");
+        res.set("Cache-Control", "public, max-age=31536000, immutable");
+      },
+    }),
+  );
 
   app.get("/api/health", (_req: Request, res: Response) => {
     res.status(200).json({
