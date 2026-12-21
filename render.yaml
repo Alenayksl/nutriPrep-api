@@ -1,0 +1,39 @@
+# Render Blueprint: how to build and run the API.
+# Values marked "sync: false" are not stored here; Render asks for them in its dashboard.
+services:
+  - type: web
+    name: nutriprep-api
+    runtime: node
+    plan: free
+    region: frankfurt
+    # NODE_ENV=production makes npm skip devDependencies, but the build and the seed need them.
+    buildCommand: npm ci --include=dev && npx prisma generate && npm run build
+    # The free plan's disk is cleared on restart, so the seed runs each time to restore the system recipe photos.
+    startCommand: npx prisma migrate deploy && npm run prisma:seed && npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_EXPIRES_IN
+        value: 1h
+      - key: REFRESH_TOKEN_EXPIRES_DAYS
+        value: "30"
+      - key: OAUTH_WEB_CLIENT_ID
+        value: nutriprep-web
+      # Neon connection string. Use the direct one (no "-pooler" in the host name): migrations need it.
+      - key: DATABASE_URL
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      # Address of the web app, e.g. https://nutriprep.vercel.app (no slash at the end)
+      - key: CORS_ORIGIN
+        sync: false
+      # Address of this API, e.g. https://nutriprep-api.onrender.com (without /api)
+      - key: PUBLIC_API_URL
+        sync: false
